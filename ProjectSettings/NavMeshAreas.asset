@@ -73,8 +73,8 @@ NavMeshProjectSettings:
   m_Settings:
   - serializedVersion: 3
     agentTypeID: 0
-    agentRadius: 0.74
-    agentHeight: 2
+    agentRadius: 0.26
+    agentHeight: 1.66
     agentSlope: 12
     agentClimb: 0.23
     ledgeDropHeight: 0
