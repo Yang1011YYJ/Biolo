@@ -57,6 +57,7 @@ public class StageBMissionController : MonoBehaviour
 
     public MissionStep CurrentStep => currentStep;
     public bool MissionAccepted => missionAccepted;
+    public bool ManualCompleted => manualCompleted;
     public bool CanAcceptMission => currentStep == MissionStep.ReadMission &&
         !missionAccepted && missionDetailsViewed;
 
@@ -199,10 +200,7 @@ public class StageBMissionController : MonoBehaviour
 
     public void CompleteManualReading()
     {
-        if (!missionAccepted ||
-            currentStep != MissionStep.ReadManual ||
-            !manualPageViewed ||
-            manualCompleted)
+        if (!CanCompleteManualReading)
         {
             return;
         }
@@ -239,11 +237,15 @@ public class StageBMissionController : MonoBehaviour
     }
 
     // 提供共用介面判斷按鈕是否能互動。
+    // 目前先不限制閱讀頁數。
+    // 日後加入影片，再接上首次觀看完成條件。
     public bool CanCompleteManualReading =>
         missionAccepted &&
-        currentStep == MissionStep.ReadManual &&
-        manualPageViewed &&
-        !manualCompleted;
+        !manualCompleted &&
+        (
+            currentStep == MissionStep.ReadMission ||
+            currentStep == MissionStep.ReadManual
+        );
 
     // 判斷這個物件是否為本次 B 任務的親代牌子。
     public bool IsCurrentParentSign(GameObject sign)

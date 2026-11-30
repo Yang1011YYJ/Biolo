@@ -54,6 +54,11 @@ public class ComputerInteractable : MonoBehaviour
     [Tooltip("標題")] public TMP_Text BookTitle;
     [Tooltip("Scroll View 內的 TMP 文字")] public TMP_Text ScrollView_TMP;
     [Tooltip("查閱完成按鈕")] public Button FinishButton;
+    [Tooltip("遺傳手冊中顯示「未完成查閱／已完成查閱」的狀態文字。")]public TMP_Text manualReadingStateText;
+    [Tooltip("尚未接受任務時的文字顏色，預設沿用原本灰色。")]public Color missionNotAcceptedColor = new Color(0.4792453f, 0.4792453f, 0.4792453f, 1f);
+    [Tooltip("接受任務後的文字顏色，預設沿用原本綠色。")]public Color missionAcceptedColor = new Color(0f, 0.8415094f, 5.015787e-08f, 1f);
+    [Tooltip("尚未完成查閱時的文字顏色。")]public Color manualReadingIncompleteColor = new Color(0.4792453f, 0.4792453f, 0.4792453f, 1f);
+    [Tooltip("完成查閱後的文字顏色，預設沿用任務接受的綠色。")]public Color manualReadingCompletedColor = new Color(0f, 0.8415094f, 5.015787e-08f, 1f);
 
 
     [Header("腳本")]
@@ -666,13 +671,17 @@ public class ComputerInteractable : MonoBehaviour
         if (missionAcceptanceText != null)
         {
             missionAcceptanceText.text = accepted ? "已接受" : "未接受";
-            missionAcceptanceText.color = accepted
-                ? new Color(0f, 0.84f, 0f, 1f) : Color.gray;
+            missionAcceptanceText.color =
+                accepted
+                    ? missionAcceptedColor
+                    : missionNotAcceptedColor;
         }
     }
 
     private void RefreshBookUI()
     {
+        RefreshManualReadingState();
+
         if (FinishButton == null)
         {
             return;
@@ -684,10 +693,7 @@ public class ComputerInteractable : MonoBehaviour
             gameManager != null &&
             gameManager.IsStageB &&
             gameManager.stageBMissionController != null &&
-            gameManager.currentState == GameManager.GameState.Computer &&
             currentSection == ComputerSection.Book &&
-            pageCount > 0 &&
-            currentPageIndex == pageCount - 1 &&
             gameManager.stageBMissionController.CanCompleteManualReading;
     }
 
@@ -704,5 +710,42 @@ public class ComputerInteractable : MonoBehaviour
 
         if (BookContent != null)
             BookContent.SetActive(false);
+    }
+
+    // 遺傳手冊「查閱完成」按鈕呼叫。
+    public void ConfirmManualReading()
+    {
+        if (gameManager == null ||
+            !gameManager.IsStageB ||
+            gameManager.stageBMissionController == null ||
+            currentSection != ComputerSection.Book)
+        {
+            return;
+        }
+
+        gameManager.stageBMissionController.CompleteManualReading();
+
+        RefreshBookUI();
+    }
+
+    private void RefreshManualReadingState()
+    {
+        if (manualReadingStateText == null ||
+            gameManager == null ||
+            gameManager.stageBMissionController == null)
+        {
+            return;
+        }
+
+        bool completed =
+            gameManager.stageBMissionController.ManualCompleted;
+
+        manualReadingStateText.text =
+            completed ? "已完成查閱" : "未完成查閱";
+
+        manualReadingStateText.color =
+            completed
+                ? manualReadingCompletedColor
+                : manualReadingIncompleteColor;
     }
 }

@@ -138,16 +138,6 @@ public class MissionController : MonoBehaviour
         // 遊戲一開始任務尚未接受，
         // 所以接受任務按鈕可以使用。
         acceptMissionButton.interactable = true;
-
-
-        // 將未接受狀態設定成灰色。
-        AcceptMissionState.color =
-            new Color(
-                0.4792453f,
-                0.4792453f,
-                0.4792453f,
-                1f
-            );
     }
 
 
@@ -164,24 +154,11 @@ public class MissionController : MonoBehaviour
             return;
         }
 
-
         // 標記任務已接受。
         missionAccepted = true;
 
-
         // 將狀態文字改成「已接受」。
         AcceptMissionState.text = "已接受";
-
-
-        // 將狀態文字改成綠色。
-        AcceptMissionState.color =
-            new Color(
-                0f,
-                0.8415094f,
-                5.015787e-08f,
-                1f
-            );
-
 
         // 任務一旦接受，
         // 這個按鈕就不能再按。
@@ -189,7 +166,6 @@ public class MissionController : MonoBehaviour
 
         // 測試目前狀態。
         Debug.Log("玩家已確認實習任務。");
-
 
         // 這裡不播放老師對話。
         // 玩家可以繼續使用電腦。
