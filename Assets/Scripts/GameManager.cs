@@ -23,7 +23,8 @@ public class GameManager : MonoBehaviour
         PlantingActions,  // 玩家正在選擇播種或交配。
         ParentSelection, // 正在選擇交配親代。
         BreedingSequence, // 系統控制玩家進行交配演出。
-        SeedSelection // 玩家正在選擇要播種的種子。
+        SeedSelection,// 玩家正在選擇要播種的種子。
+        PredictionBoard // 正在操作白板，暫停場景移動。 
     }
 
     // ==========================================
@@ -61,7 +62,7 @@ public class GameManager : MonoBehaviour
     public Move playerMove; // 玩家身上的移動程式。
     public Transform player; // 玩家本身的 Transform。
     [Tooltip("玩家顯示物件")] public GameObject playerVisual; // 要隱藏／顯示的玩家模型或圖片物件
-    [Tooltip("玩家開始遊戲時要出現的位置")] public Vector3 startPosition = new Vector3(0f, 31.0599995f, 71.4000015f);
+    //[Tooltip("玩家開始遊戲時要出現的位置")] public Vector3 startPosition = new Vector3(0f, 31.0599995f, 71.4000015f);
     public int FadeIn, FadeOut;
 
 
@@ -126,6 +127,7 @@ public class GameManager : MonoBehaviour
     [Tooltip("場景中可拾取的實驗紀錄板。快速開始時會將它加入背包並隱藏。")] public ExperimentClipboardInteractable experimentClipboard;
     [Tooltip("電腦中的故事頁控制器，用來檢查首次觀看及關閉後重設影片進度。")] public StoryVideoController StoryVideoController;
     [Tooltip("報告第三頁的影片控制器，用來檢查首次觀看與關閉後重設進度。")] public StoryVideoController reportVideoController;
+    [Tooltip("共用的因子與配對清單操作面板。")]public BreedingPredictionPanel breedingPredictionPanel;
 
     private void Start()
     {
@@ -168,7 +170,7 @@ public class GameManager : MonoBehaviour
         //Debug.LogError("★★★ StartGame 有執行 ★★★");
 
         // 將玩家移動到遊戲開始位置。
-        player.position = startPosition;
+        //player.position = startPosition;
 
         // 顯示玩家。
         playerVisual.SetActive(true);
@@ -1863,5 +1865,65 @@ public class GameManager : MonoBehaviour
         }
 
         return false;
+    }
+
+    public void TryOpenPredictionBoard(
+    PredictionBoardInteractable board)
+    {
+        if (currentState != GameState.Exploring || board == null)
+            return;
+
+        if (!IsStageB ||
+            stageBMissionController == null ||
+            !stageBMissionController.CanUsePredictionBoard)
+        {
+            ShowSystemHint("請先完成遺傳手冊查閱與兩株親代觀察");
+            return;
+        }
+
+        if (!board.IsPlayerInRange(player))
+        {
+            ShowSystemHint("距離白板太遠，請再靠近一點");
+            return;
+        }
+
+        if (breedingPredictionPanel == null)
+        {
+            Debug.LogError("GameManager 尚未指定白板操作面板。", this);
+            return;
+        }
+
+        SetState(GameState.PredictionBoard);
+
+        bool opened = breedingPredictionPanel.Open(
+            IsNarrativeVersion,
+            OnPredictionListCompleted,
+            OnPredictionBoardClosed
+        );
+
+        if (!opened)
+        {
+            ReturnToExploring();
+        }
+    }
+
+    private void OnPredictionListCompleted()
+    {
+        if (currentState != GameState.PredictionBoard ||
+            stageBMissionController == null)
+        {
+            return;
+        }
+
+        stageBMissionController.CompleteCombinationListing();
+    }
+
+    private void OnPredictionBoardClosed()
+    {
+        // 避免未來其他流程已接手時，意外解除鎖定。
+        if (currentState == GameState.PredictionBoard)
+        {
+            ReturnToExploring();
+        }
     }
 }

@@ -325,6 +325,21 @@ public class PlayerClick : MonoBehaviour
             }
 
             // ==================================
+            // 白板
+            // ==================================
+
+            PredictionBoardInteractable board =
+                hit.collider.GetComponentInParent<
+                    PredictionBoardInteractable
+                >();
+
+            if (board != null)
+            {
+                gameManager.TryOpenPredictionBoard(board);
+                return false;
+            }
+
+            // ==================================
             // 子代資訊牌
             // ==================================
 

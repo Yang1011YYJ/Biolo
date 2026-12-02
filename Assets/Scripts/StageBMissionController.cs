@@ -9,7 +9,8 @@ public class StageBMissionController : MonoBehaviour
         ReadMission,
         ReadManual,
         ObserveParents,
-        ListCombinations
+        ListCombinations,
+        OrganizeGrid
     }
 
     [Header("B 任務進度")]
@@ -32,14 +33,15 @@ public class StageBMissionController : MonoBehaviour
     [Header("B 親代觀察")]
     [Tooltip("是否已查看並關閉第一塊 B 親代牌子。")][SerializeField]private bool firstParentViewed;
     [Tooltip("是否已查看並關閉第二塊 B 親代牌子。")][SerializeField]private bool secondParentViewed;
-    [Tooltip("後續整理配對使用的實驗桌目標定位點。尚未建立時可以先留空。")]public Transform experimentTableTarget;
+    [Tooltip("後續整理配對使用的白板目標定位點。尚未建立時可以先留空。")]public Transform experimentTableTarget;
     // 完成手冊後可查看；進入下一步後仍可重看。
     public bool CanObserveParents =>
-        manualCompleted &&
-        (
-            currentStep == MissionStep.ObserveParents ||
-            currentStep == MissionStep.ListCombinations
-        );
+    manualCompleted &&
+    (
+        currentStep == MissionStep.ObserveParents ||
+        currentStep == MissionStep.ListCombinations ||
+        currentStep == MissionStep.OrganizeGrid
+    );
 
     [Header("共用系統")]
     [Tooltip("整體流程與玩家操作權。")]
@@ -175,7 +177,20 @@ public class StageBMissionController : MonoBehaviour
             case MissionStep.ListCombinations:
 
                 missionHintController.ShowHint(
-                    "前往實驗桌，整理雙方可提供的遺傳因子與可能組合"
+                    "前往白板，整理雙方可提供的遺傳因子與可能組合"
+                );
+
+                if (experimentTableTarget != null)
+                    missionTargetIndicator.SetTarget(experimentTableTarget);
+                else
+                    missionTargetIndicator.ClearTarget();
+
+                break;
+
+            case MissionStep.OrganizeGrid:
+
+                missionHintController.ShowHint(
+                    "配對清單已完成，接著在白板整理成方格"
                 );
 
                 if (experimentTableTarget != null)
@@ -305,7 +320,7 @@ public class StageBMissionController : MonoBehaviour
         if (!gameManager.IsNarrativeVersion)
         {
             gameManager.ShowSystemHint(
-                "親代資料已確認，請前往實驗桌整理可能組合"
+                "親代資料已確認，請前往白板整理可能組合"
             );
 
             return false;
@@ -322,11 +337,34 @@ public class StageBMissionController : MonoBehaviour
 
             "不過，中心需要的是子代的預測，光看親代外觀還不夠。",
 
-            "先到實驗桌，分別整理兩株親代可能提供的遺傳因子，再試著配對。這會成為你預測報告的第一份草稿。"
+            "先到白板，分別整理兩株親代可能提供的遺傳因子，再試著配對。這會成為你預測報告的第一份草稿。"
             },
             gameManager.ReturnToExploring
         );
 
         return true;
+    }
+
+    public bool CanUsePredictionBoard =>
+    missionAccepted &&
+    manualCompleted &&
+    (
+        currentStep == MissionStep.ListCombinations ||
+        currentStep == MissionStep.OrganizeGrid
+    );
+
+    public void CompleteCombinationListing()
+    {
+        if (currentStep != MissionStep.ListCombinations)
+            return;
+
+        currentStep = MissionStep.OrganizeGrid;
+        RefreshMissionHint();
+
+        gameManager.ShowSystemHint(
+            gameManager.IsNarrativeVersion
+                ? "預測草稿已保存，接著整理配對資料"
+                : "配對清單已完成，接著整理成方格"
+        );
     }
 }

@@ -3,45 +3,42 @@ using UnityEngine.AI; // 引入 NavMesh 導航功能。
 
 public class Move : MonoBehaviour
 {
+    [Tooltip("移動途中持續低速多久，才檢查角色是否真的卡住。")][Min(0.05f)]public float blockedAnimationDelay = 0.25f;
+    private Vector3 lastWalkCheckPosition;
+    private float lastWalkCheckTime;
+
     // ==========================================
     // NavMesh
     // ==========================================
 
     [Header("NavMesh")]
-
     public NavMeshAgent agent;
     // 控制玩家在 NavMesh 上移動。
 
-
     [Header("NavMesh 邊界設定")]
-
-    public float edgeStopPadding = 0.05f;
-    // 遇到 NavMesh 邊界時，
-    // 除了 Agent 自己的 Radius 之外，
-    // 再額外往 NavMesh 內側退多少距離。
-
-
-    public float destinationUpdateThreshold = 0.15f;
-    // 新目的地與上一個實際目的地至少相差多少，
-    // 才重新呼叫 SetDestination。
-    //
-    // 這是這次新增的重點：
-    // 避免長按時一直對同一個邊界點重新尋路。
-
+    // 遇到 NavMesh 邊界時，除了 Agent 自己的 Radius 之外，// 再額外往 NavMesh 內側退多少距離。
+    [Tooltip("遇到nav邊界額外內縮多少距離")] public float edgeStopPadding = 0.05f;
+    // 新目的地與上一個實際目的地至少相差多少，才重新呼叫 SetDestination。
+    //避免長按時一直對同一個邊界點重新尋路。
+    [Tooltip("新目的地與上一個實際目的地至少相差多少，才重新呼叫 SetDestination。")] public float destinationUpdateThreshold = 0.15f;
 
     // ==========================================
     // 角色動畫
     // ==========================================
 
     [Header("角色動畫")]
-
     public Animator animator;
-    // 控制角色 Idle / Walk 動畫。
-
-
-    public float walkSpeedThreshold = 0.05f;
+    [Tooltip("水平速度低於此值時，再確認角色實際移動了多少。")][Min(0.001f)] public float walkSpeedThreshold = 0.05f;
     // 實際速度低於這個值時，
     // 視為已經停止。
+    [Tooltip("方向相差幾度以上，才停下來播轉身動畫。")][Range(1f, 180f)]public float turnAnimationAngle = 60f;
+    [Tooltip("原地轉身每秒旋轉幾度。數值越小，轉得越慢。")][Min(1f)]public float turnSpeed = 240f;
+    [Tooltip("明顯轉彎時，前進速度最多保留直走速度的多少。")][Range(0.1f, 1f)]public float cornerSpeedRatio = 0.4f;
+    private float straightWalkSpeed;
+    private bool isTurning;
+    private Quaternion turnTargetRotation;
+    private bool previousAgentUpdateRotation;
+    private bool waitingForDirection;
 
 
     // ==========================================
@@ -49,14 +46,10 @@ public class Move : MonoBehaviour
     // ==========================================
 
     [Header("移動設定")]
-
-    public bool canMove = true;
+    [Tooltip("玩家目前是否允許移動。")] public bool canMove = true;
     // 玩家目前是否允許移動。
-
-
-    public float arrivalTolerance = 0.05f;
-    // 判斷是否到達目的地時，
-    // 額外允許的距離誤差。
+    [Tooltip("判斷是否到達目的地時，額外允許的距離誤差。")]public float arrivalTolerance = 0.05f;
+    // 判斷是否到達目的地時，額外允許的距離誤差。
 
 
     // ==========================================
@@ -65,15 +58,10 @@ public class Move : MonoBehaviour
 
     private NavMeshPath calculatedPath;
     // 暫存路徑計算結果。
-
-
     private Vector3 actualDestination;
     // 玩家目前真正要走到的 NavMesh 位置。
-
-
     private bool hasDestination = false;
     // 目前是否有正在前往的目的地。
-
 
     // ==========================================
     // 上一次真正目的地
@@ -81,11 +69,8 @@ public class Move : MonoBehaviour
 
     private Vector3 lastActualDestination;
     // 上一次真正交給 Agent 的目的地。
-
-
     private bool hasLastActualDestination = false;
     // 是否曾經設定過真正目的地。
-
 
     // ==========================================
     // 初始化
@@ -111,136 +96,113 @@ public class Move : MonoBehaviour
 
         // 建立可重複使用的 NavMeshPath。
         calculatedPath = new NavMeshPath();
+
+        if (agent != null)
+            straightWalkSpeed = agent.speed;
     }
-
-
-    // ==========================================
-    // 每幀更新玩家移動狀態
-    // ==========================================
 
     private void Update()
     {
-        // ======================================
-        // 安全檢查
-        // ======================================
+        if (agent == null || !agent.isActiveAndEnabled || !agent.isOnNavMesh ||
+            !canMove)
+        {
+            if (isTurning || hasDestination)
+                StopMoving();
 
-        if (agent == null)
+            return;
+        }
+
+        // 先處理轉身。即使只是站在原地面向白板，沒有目的地，也能轉完。
+        if (isTurning)
+        {
+            UpdateTurn();
+            return;
+        }
+
+        if (!hasDestination || agent.pathPending)
+            return;
+
+        if (!agent.hasPath || agent.remainingDistance <= agent.stoppingDistance)
+        {
+            StopMoving();
+            return;
+        }
+
+        if (waitingForDirection)
+        {
+            ChooseMovementDirection();
+            return;
+        }
+
+        if (agent.isStopped)
         {
             SetWalking(false);
             return;
         }
 
+        UpdateCornerSpeed();
+        UpdateWalkingAnimation();
+    }
+    private void UpdateCornerSpeed()
+    {
+        Vector3 direction = agent.steeringTarget - agent.nextPosition;
+        direction.y = 0f;
 
-        if (!agent.enabled)
-        {
-            SetWalking(false);
+        if (direction.sqrMagnitude < 0.0001f)
             return;
-        }
 
+        Vector3 forward = agent.transform.forward;
+        forward.y = 0f;
 
-        if (!agent.isOnNavMesh)
+        float angle = Vector3.Angle(forward, direction);
+
+        // 小於 10 度維持直走速度，到 60 度時降到轉彎速度。
+        float bend = Mathf.InverseLerp(10f, 60f, angle);
+        float targetSpeed = straightWalkSpeed *
+                            Mathf.Lerp(1f, cornerSpeedRatio, bend);
+
+        // 入彎立即降低上限，出彎再平順恢復。
+        if (targetSpeed < agent.speed)
         {
-            // Agent 不在 NavMesh 上時，
-            // 不能讀取 remainingDistance。
-            SetWalking(false);
-            return;
+            agent.speed = targetSpeed;
         }
-
-
-        if (!canMove)
+        else
         {
-            SetWalking(false);
-            return;
-        }
-
-
-        // ======================================
-        // 目前沒有目的地
-        // ======================================
-
-        if (!hasDestination)
-        {
-            SetWalking(false);
-            return;
-        }
-
-
-        // ======================================
-        // Agent 還在計算路徑
-        // ======================================
-
-        if (agent.pathPending)
-        {
-            // 此時先依實際速度決定動畫。
-            SetWalking(
-                IsAgentActuallyMoving()
+            agent.speed = Mathf.MoveTowards(
+                agent.speed,
+                targetSpeed,
+                straightWalkSpeed * 2f * Time.deltaTime
             );
-
-            return;
         }
+    }
+    private void ChooseMovementDirection()
+    {
+        waitingForDirection = false;
 
+        // 看路徑的下一個轉折點，角色遇到桌子或牆時會朝繞路方向起步。
+        Vector3 direction = agent.steeringTarget - agent.nextPosition;
 
-        // ======================================
-        // 路徑突然消失
-        // ======================================
+        BeginTurn(direction, true);
 
-        if (!agent.hasPath)
-        {
-            // 不再認為目前有目的地。
-            hasDestination = false;
-
-            // 回到 Idle。
-            SetWalking(false);
-
-            return;
-        }
-
-
-        // ======================================
-        // 判斷是否抵達目的地
-        // ======================================
-
-        float remainingDistance =
-            agent.remainingDistance;
-
-
-        bool hasArrived =
-            !float.IsInfinity(remainingDistance) &&
-            remainingDistance <=
-            agent.stoppingDistance +
-            arrivalTolerance;
-
-
-        // ======================================
-        // 已到目的地
-        // ======================================
-
-        if (hasArrived)
-        {
-            // 清除現在的導航路徑。
-            agent.ResetPath();
-
-
-            // 現在沒有正在前往的目的地。
-            hasDestination = false;
-
-
-            // 動畫切回 Idle。
-            SetWalking(false);
-
-            return;
-        }
-
-
-        // ======================================
-        // 正常移動
-        // ======================================
-
-        SetWalking(
-            IsAgentActuallyMoving()
-        );
+        // 小角度時 BeginTurn 會直接返回，這時就能立刻往前走。
+        if (!isTurning)
+            ResumeWalking();
     }
 
+    // ==========================================
+    // 開始或恢復直走
+    // ==========================================
+    private void ResumeWalking()
+    {
+        waitingForDirection = false;
+        agent.isStopped = false;
+
+        // 剛轉完身時速度接近零，從這裡重新開始計算卡住時間。
+        lastWalkCheckPosition = agent.transform.position;
+        lastWalkCheckTime = Time.time;
+
+        SetWalking(true);
+    }
 
     // ==========================================
     // 設定玩家目的地
@@ -518,6 +480,8 @@ public class Move : MonoBehaviour
         hasLastActualDestination = true;
         hasDestination = true;
 
+        OnMovementAccepted();
+
         return true;
     }
 
@@ -558,12 +522,7 @@ public class Move : MonoBehaviour
 
 
         // 設定真正目的地。
-        TrySetActualDestination(
-            destination
-        );
-
-
-        return true;
+        return TrySetActualDestination(destination);
     }
 
 
@@ -571,137 +530,38 @@ public class Move : MonoBehaviour
     // 真正設定 NavMeshAgent 的目的地
     // ==========================================
 
-    private void TrySetActualDestination(
-        Vector3 newDestination)
+    private bool TrySetActualDestination(Vector3 newDestination)
     {
-        // ======================================
-        // 判斷是否和上一個目的地太接近
-        // ======================================
+        float stopDistance = agent.stoppingDistance;
 
-        if (hasLastActualDestination)
+        // 點在角色腳下或停止範圍內，直接停下。
+        if (GetPlanarSqrDistance(agent.nextPosition, newDestination)
+            <= stopDistance * stopDistance)
         {
-            // 使用 XZ 平面距離。
-            //
-            // 不比較 Y，
-            // 避免 NavMesh 高度細微差異
-            // 被誤判成新的目的地。
-            float destinationDifference =
-                GetPlanarSqrDistance(
-                    newDestination,
-                    lastActualDestination
-                );
-
-
-            float updateThresholdSqr =
-                destinationUpdateThreshold *
-                destinationUpdateThreshold;
-
-
-            // 如果新舊目的地幾乎完全相同。
-            if (
-                destinationDifference <=
-                updateThresholdSqr
-            )
-            {
-                // ==================================
-                // 情況 A：
-                // Agent 本來就正在前往這裡
-                // ==================================
-
-                if (hasDestination)
-                {
-                    // 不重新 SetDestination。
-                    return;
-                }
-
-
-                // ==================================
-                // 情況 B：
-                // Agent 已經停在這個位置附近
-                // ==================================
-
-                float distanceFromPlayer =
-                    GetPlanarSqrDistance(
-                        transform.position,
-                        newDestination
-                    );
-
-
-                float stopDistance =
-                    agent.stoppingDistance +
-                    arrivalTolerance +
-                    destinationUpdateThreshold;
-
-
-                // 如果玩家已經非常靠近這個點。
-                if (
-                    distanceFromPlayer <=
-                    stopDistance *
-                    stopDistance
-                )
-                {
-                    // 不重新啟動 Agent。
-                    return;
-                }
-            }
+            StopMoving();
+            return false;
         }
 
+        // 只有正在前往相近目標時，才略過重複的移動指令。
+        if (hasDestination && hasLastActualDestination &&
+            GetPlanarSqrDistance(newDestination, lastActualDestination)
+            <= destinationUpdateThreshold * destinationUpdateThreshold)
+        {
+            return true;
+        }
 
-        // ======================================
-        // 這是一個真正不同的新目的地
-        // ======================================
+        if (!agent.SetDestination(newDestination))
+            return false;
 
-        actualDestination =
-            newDestination;
+        agent.isStopped = false;
+        actualDestination = newDestination;
+        lastActualDestination = newDestination;
+        hasLastActualDestination = true;
+        hasDestination = true;
 
-
-        // 保存為上一次實際目的地。
-        lastActualDestination =
-            newDestination;
-
-
-        // 標記我們已經有歷史目的地。
-        hasLastActualDestination =
-            true;
-
-
-        // 標記目前正在前往目的地。
-        hasDestination =
-            true;
-
-
-        // 確保 Agent 可以移動。
-        agent.isStopped =
-            false;
-
-
-        // 正式設定目的地。
-        agent.SetDestination(
-            actualDestination
-        );
+        OnMovementAccepted();
+        return true;
     }
-
-
-    // ==========================================
-    // 判斷 Agent 是否真的還在移動
-    // ==========================================
-
-    private bool IsAgentActuallyMoving()
-    {
-        // 將速度門檻轉成平方，
-        // 避免每幀進行平方根計算。
-        float thresholdSqr =
-            walkSpeedThreshold *
-            walkSpeedThreshold;
-
-
-        // 只有真正速度大於門檻，
-        // 才算正在走。
-        return
-            agent.velocity.sqrMagnitude >
-            thresholdSqr;
-    }
-
 
     // ==========================================
     // 計算 XZ 平面的距離平方
@@ -780,38 +640,19 @@ public class Move : MonoBehaviour
 
     public void StopMoving()
     {
-        // 如果 Agent 可以正常操作。
-        if (
-            agent != null &&
-            agent.enabled &&
-            agent.isOnNavMesh
-        )
-        {
-            // 清除導航路徑。
-            agent.ResetPath();
+        waitingForDirection = false;
+        hasDestination = false;
+        hasLastActualDestination = false;
 
-
-            // 停止 Agent。
-            agent.isStopped =
-                true;
-        }
-
-
-        // 清除目前目的地。
-        hasDestination =
-            false;
-
-
-        // 清除上一次目的地紀錄。
-        //
-        // 下次重新開始移動時，
-        // 即使點相同位置也允許重新導航。
-        hasLastActualDestination =
-            false;
-
-
-        // 回到 Idle。
         SetWalking(false);
+        EndTurn();
+
+        if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
+        {
+            agent.isStopped = true;
+            agent.ResetPath();
+            agent.speed = straightWalkSpeed;
+        }
     }
 
 
@@ -940,5 +781,169 @@ public class Move : MonoBehaviour
 
         // 沒有找到可向前移動的替代位置。
         return false;
+    }
+
+    // 成功接受目的地後呼叫。
+    // 長按更新同一段移動時，不反覆重設起步保護。
+    private void OnMovementAccepted()
+    {
+        // 有效目的地已經成立，當下就給走路意圖。
+        // 短距離點擊也不用等速度上升。
+        SetWalking(true);
+
+        // 先保留路徑、暫停前進，決定要直接走還是先轉身。
+        agent.isStopped = true;
+        waitingForDirection = true;
+
+        // 若正在轉身，先轉完，再依最新一次點擊決定方向。
+        if (isTurning || agent.pathPending || !agent.hasPath)
+            return;
+
+        ChooseMovementDirection();
+    }
+
+    private void UpdateWalkingAnimation()
+    {
+        Vector3 position = agent.transform.position;
+        Vector3 velocity = agent.velocity;
+        velocity.y = 0f;
+
+        float threshold = Mathf.Max(0.001f, walkSpeedThreshold);
+
+        // 正常移動，或障礙移開後恢復移動。
+        if (velocity.sqrMagnitude > threshold * threshold)
+        {
+            lastWalkCheckPosition = position;
+            lastWalkCheckTime = Time.time;
+            SetWalking(true);
+            return;
+        }
+
+        // 剛起步的瞬間速度也可能很低，先給角色時間移動。
+        float elapsed = Time.time - lastWalkCheckTime;
+        if (elapsed < blockedAnimationDelay)
+            return;
+
+        // 持續低速之後，再看這段時間實際走了多遠。
+        float minimumTravel = threshold * elapsed;
+        float actualTravelSqr =
+            GetPlanarSqrDistance(position, lastWalkCheckPosition);
+
+        SetWalking(actualTravelSqr > minimumTravel * minimumTravel);
+
+        lastWalkCheckPosition = position;
+        lastWalkCheckTime = Time.time;
+    }
+
+    private void BeginTurn(Vector3 direction, bool walkAfterTurn)
+    {
+        direction.y = 0f;
+        if (direction.sqrMagnitude < 0.0001f || animator == null)
+            return;
+
+        Transform body = agent.transform;
+        float angle = Vector3.SignedAngle(body.forward, direction, Vector3.up);
+        float absoluteAngle = Mathf.Abs(angle);
+
+        turnTargetRotation = Quaternion.LookRotation(direction, Vector3.up);
+
+        // 行走中的小轉角交給 NavMeshAgent。
+        // 如果只是要站著面向某個物件，小角度也允許轉。
+        if (!isTurning && walkAfterTurn && absoluteAngle < turnAnimationAngle)
+            return;
+
+        if (!isTurning)
+            previousAgentUpdateRotation = agent.updateRotation;
+
+        isTurning = true;
+        agent.isStopped = true;
+        agent.updateRotation = false;
+        agent.speed = straightWalkSpeed * cornerSpeedRatio;
+
+        // walk 表示「轉完還要不要繼續走」。
+        SetWalking(walkAfterTurn);
+
+        bool turnBack = absoluteAngle >= 150f;
+        animator.SetBool("turn180", turnBack);
+        animator.SetBool("turnLeft", !turnBack && angle < 0f);
+        animator.SetBool("turnRight", !turnBack && angle >= 0f);
+    }
+
+    private void UpdateTurn()
+    {
+        Transform body = agent.transform;
+
+        body.rotation = Quaternion.RotateTowards(
+            body.rotation,
+            turnTargetRotation,
+            turnSpeed * Time.deltaTime
+        );
+
+        float remainingAngle =
+    Quaternion.Angle(body.rotation, turnTargetRotation);
+
+        // 身體已經大致朝向路徑，才讓角色用轉彎速度邁出去。
+        // 如果途中又點了新位置，先等新方向確認。
+        if (remainingAngle <= 25f &&
+            hasDestination &&
+            !waitingForDirection &&
+            !agent.pathPending &&
+            agent.hasPath)
+        {
+            agent.isStopped = false;
+        }
+
+        if (remainingAngle > 0.5f)
+            return;
+
+        body.rotation = turnTargetRotation;
+
+        bool continueWalking = canMove && hasDestination;
+        SetWalking(continueWalking);
+        EndTurn();
+
+        // 只要求面向物件，轉完留在 Idle。
+        if (!continueWalking)
+        {
+            agent.isStopped = true;
+            return;
+        }
+
+        // 轉到一半又點了別處，先確認新路徑，避免往舊方向滑一步。
+        if (waitingForDirection)
+            return;
+
+        // 回到走路，同時重新開始計算「卡住多久」。
+        ResumeWalking();
+    }
+
+    private void EndTurn()
+    {
+        if (!isTurning)
+            return;
+
+        isTurning = false;
+
+        if (agent != null)
+            agent.updateRotation = previousAgentUpdateRotation;
+
+        if (animator != null)
+        {
+            animator.SetBool("turnLeft", false);
+            animator.SetBool("turnRight", false);
+            animator.SetBool("turn180", false);
+        }
+    }
+
+    public void FaceTarget(Transform target)
+    {
+        if (target == null || agent == null || !agent.isActiveAndEnabled ||
+            !agent.isOnNavMesh || !canMove)
+            return;
+
+        StopMoving();
+
+        Vector3 direction = target.position - agent.transform.position;
+        BeginTurn(direction, false);
     }
 }
